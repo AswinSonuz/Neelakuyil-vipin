@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Phone Stress Test</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #000;
+    overflow: hidden;
+    height: 100%;
+    width: 100%;
+  }
+  #info {
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    color: #0f0;
+    font-family: monospace;
+    font-size: 14px;
+    z-index: 9999;
+    background: rgba(0,0,0,0.6);
+    padding: 6px 10px;
+    border-radius: 6px;
+  }
+  canvas {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .blob {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(8px);
+    box-shadow: 0 0 40px 20px currentColor;
+    mix-blend-mode: screen;
+    will-change: transform;
+  }
+</style>
+</head>
+<body>
+<div id="info">FPS: <span id="fps">0</span> | Particles: <span id="count">0</span></div>
+
+<!-- Layer 1: WebGL / Canvas particle simulation -->
+<canvas id="particleCanvas"></canvas>
+
+<!-- Layer 2: DOM-based blurred blobs (forces expensive repaint/composite) -->
+<div id="blobLayer"></div>
+
+<script>
+// ---------- Config: crank these up for more load, down if it's TOO much ----------
+const PARTICLE_COUNT = 20000;   // canvas particles
+const DOM_BLOB_COUNT = 400;     // filtered/blurred DOM elements (very GPU-expensive)
+const TRAIL_ALPHA = 0.02;       // low alpha = long smeared trails = more overdraw
+
+const canvas = document.getElementById('particleCanvas');
+const ctx = canvas.getContext('2d');
+let W, H;
+function resize() {
+  W = canvas.width = window.innerWidth * window.devicePixelRatio;
+  H = canvas.height = window.innerHeight * window.devicePixelRatio;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// Particle system with per-particle physics + sinusoidal fields (extra math load)
+const particles = [];
+for (let i = 0; i < PARTICLE_COUNT; i++) {
+  particles.push({
+    x: Math.random() * W,
+    y: Math.random() * H,
+    vx: (Math.random() - 0.5) * 4,
+    vy: (Math.random() - 0.5) * 4,
+    hue: Math.random() * 360,
+    size: 1 + Math.random() * 2.5
+  });
+}
+document.getElementById('count').textContent = PARTICLE_COUNT;
+
+let t = 0;
+function stepParticles() {
+  ctx.fillStyle = `rgba(0,0,0,${TRAIL_ALPHA})`;
+  ctx.fillRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'lighter';
+
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+
+    // extra trig work per particle per frame = intentional CPU load
+    const fx = Math.sin((p.y + t) * 0.01) * 1.5;
+    const fy = Math.cos((p.x + t) * 0.01) * 1.5;
+    p.vx += fx * 0.05;
+    p.vy += fy * 0.05;
+
+    p.x += p.vx;
+    p.y += p.vy;
+
+    if (p.x < 0 || p.x > W) p.vx *= -1;
+    if (p.y < 0 || p.y > H) p.vy *= -1;
+
+    p.hue = (p.hue + 0.5) % 360;
+
+    ctx.beginPath();
+    ctx.fillStyle = `hsl(${p.hue}, 100%, 60%)`;
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  t += 1;
+}
+
+// ---------- DOM blob layer: many blurred, shadowed, animated divs ----------
+const blobLayer = document.getElementById('blobLayer');
+const blobs = [];
+for (let i = 0; i < DOM_BLOB_COUNT; i++) {
+  const el = document.createElement('div');
+  el.className = 'blob';
+  const size = 20 + Math.random() * 60;
+  el.style.width = size + 'px';
+  el.style.height = size + 'px';
+  el.style.color = `hsl(${Math.random() * 360}, 100%, 50%)`;
+  blobLayer.appendChild(el);
+  blobs.push({
+    el,
+    x: Math.random() * window.innerWidth,
+    y: Math.random() * window.innerHeight,
+    vx: (Math.random() - 0.5) * 6,
+    vy: (Math.random() - 0.5) * 6
+  });
+}
+
+function stepBlobs() {
+  const w = window.innerWidth, h = window.innerHeight;
+  for (const b of blobs) {
+    b.x += b.vx;
+    b.y += b.vy;
+    if (b.x < 0 || b.x > w) b.vx *= -1;
+    if (b.y < 0 || b.y > h) b.vy *= -1;
+    // transform triggers compositing on a blurred/shadowed layer = expensive
+    b.el.style.transform = `translate(${b.x}px, ${b.y}px) rotate(${b.x + b.y}deg)`;
+  }
+}
+
+// ---------- FPS counter + main loop ----------
+let lastTime = performance.now();
+let frames = 0;
+const fpsEl = document.getElementById('fps');
+
+function loop() {
+  stepParticles();
+  stepBlobs();
+
+  frames++;
+  const now = performance.now();
+  if (now - lastTime >= 500) {
+    fpsEl.textContent = Math.round((frames * 1000) / (now - lastTime));
+    frames = 0;
+    lastTime = now;
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
